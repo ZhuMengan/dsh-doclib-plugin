@@ -1,0 +1,305 @@
+// Host-side tests for dsh-doclib-plugin with a fake cordis ctx (no DSH runtime needed).
+import fs from 'node:fs'
+import fsp from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { Readable } from 'node:stream'
+import { createRequire } from 'node:module'
+import { pathToFileURL, fileURLToPath } from 'node:url'
+
+const PLUGIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const TMP = await fsp.mkdtemp(path.join(os.tmpdir(), 'doclib-test-'))
+process.env.DSH_HOME = path.join(TMP, 'dsh')
+process.env.DSH_WORKSPACE_ROOT = path.join(TMP, 'ws')
+const DATA_DIR = path.join(process.env.DSH_HOME, 'doclib')
+const DB_FILE = path.join(DATA_DIR, 'library.json')
+await fsp.mkdir(process.env.DSH_WORKSPACE_ROOT, { recursive: true })
+
+let failed = 0
+function check(name, cond, extra) {
+  if (cond) console.log('PASS', name)
+  else { failed++; console.log('FAIL', name, extra !== undefined ? JSON.stringify(extra).slice(0, 300) : '') }
+}
+
+const mod = await import(pathToFileURL(path.join(PLUGIN, 'lib/index.js')).href)
+const require2 = createRequire(path.join(PLUGIN, 'package.json'))
+const JSZip = require2('jszip')
+async function makeDocx(target) {
+  const zip = new JSZip()
+  zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+  zip.folder('_rels').file('.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+  zip.folder('word').file('document.xml', '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>自动归档测试正文</w:t></w:r></w:p></w:body></w:document>')
+  fs.writeFileSync(target, await zip.generateAsync({ type: 'nodebuffer' }))
+}
+await makeDocx(path.join(process.env.DSH_WORKSPACE_ROOT, 'watcher.docx'))
+let handler = null
+let routeDisposed = false
+let tool = null
+let toolDisposed = false
+const disposers = []
+const aiQueue = []
+const mockLlm = {
+  async prepareCall(config) {
+    return {
+      config,
+      stream(options) {
+        const next = aiQueue.shift()
+        return (async function* () {
+          if (!next) throw new Error('mock llm: empty queue')
+          if (typeof next === 'function') { yield* next(options); return }
+          const text = String(next)
+          const mid = Math.max(1, Math.floor(text.length / 2))
+          yield { type: 'block-start', index: 0, blockType: 'text' }
+          yield { type: 'text-delta', index: 0, text: text.slice(0, mid) }
+          yield { type: 'text-delta', index: 0, text: text.slice(mid) }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        })()
+      },
+    }
+  },
+}
+const ctx = {
+  effect(fn, label) {
+    const d = fn()
+    disposers.push({ label, d })
+  },
+  webServer: { register(opts) { handler = opts.handler; return () => { routeDisposed = true } } },
+  get(name) {
+    if (name === 'tools') return { register(t) { tool = t; return () => { toolDisposed = true } } }
+    if (name === 'llm') return mockLlm
+    if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'mock', model: 'mock-model' }) }
+    return undefined
+  },
+}
+mod.apply(ctx)
+
+async function call({ method = 'GET', url, headers = {}, body, abortAfter }) {
+  const chunks = body == null ? [] : [Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))]
+  const req = Readable.from(chunks)
+  req.method = method
+  req.url = url
+  req.headers = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]))
+  return await new Promise((resolve, reject) => {
+    let status = 0
+    let resHeaders = {}
+    let text = ''
+    let settled = false
+    const listeners = {}
+    const finish = extra => { if (settled) return; settled = true; resolve({ status, headers: resHeaders, text, ...extra }) }
+    const res = {
+      headersSent: false,
+      writableEnded: false,
+      setHeader(k, v) { resHeaders[k.toLowerCase()] = v },
+      writeHead(s, h) { status = s; for (const [k, v] of Object.entries(h || {})) resHeaders[k.toLowerCase()] = v; this.headersSent = true; return this },
+      write(d) { text += Buffer.isBuffer(d) ? d.toString('utf8') : String(d); return true },
+      on(ev, fn) { (listeners[ev] || (listeners[ev] = [])).push(fn); return this },
+      once(ev, fn) { return this.on(ev, fn) },
+      emit(ev) { for (const fn of (listeners[ev] || [])) fn() },
+      end(d) {
+        if (d) text += Buffer.isBuffer(d) ? d.toString('utf8') : String(d)
+        this.writableEnded = true
+        finish({ ended: true })
+      },
+    }
+    if (abortAfter != null) setTimeout(() => res.emit('close'), abortAfter)
+    Promise.resolve(handler(req, res)).then(() => finish({ ended: res.writableEnded })).catch(reject)
+  })
+}
+const H = { host: '127.0.0.1:1950' }
+const HOST = { ...H, origin: 'dsh-app://app', 'sec-fetch-site': 'same-origin' }
+
+/* ---- 1. UI page & guards ---- */
+const ui = await call({ url: '/doclib/ui?embed=1', headers: H })
+check('ui 200', ui.status === 200, ui.status)
+const csp = ui.headers['content-security-policy'] || ''
+check('ui has CSP with script hash', /script-src 'sha256-[A-Za-z0-9+/=]+'/.test(csp), csp.slice(0, 120))
+check('ui CSP locks default-src none + base/form/object', /default-src 'none'/.test(csp) && /base-uri 'none'/.test(csp) && /object-src 'none'/.test(csp) && /frame-ancestors 'self'/.test(csp))
+const tokenMatch = /<meta name="doclib-token" content="([0-9a-f]{48})">/.exec(ui.text)
+check('ui carries per-process token meta', !!tokenMatch)
+const token = tokenMatch ? tokenMatch[1] : ''
+check('ui nosniff', ui.headers['x-content-type-options'] === 'nosniff')
+
+const noTok = await call({ url: '/doclib/api/state', headers: H })
+check('api without token -> 401', noTok.status === 401, noTok.status)
+const badTok = await call({ url: '/doclib/api/state', headers: { ...H, 'x-doclib-token': 'x'.repeat(48) } })
+check('api with wrong token -> 401', badTok.status === 401, badTok.status)
+const evilOrigin = await call({ url: '/doclib/api/state', headers: { ...H, origin: 'https://evil.example', 'x-doclib-token': token } })
+check('api with foreign Origin -> 403', evilOrigin.status === 403, evilOrigin.status)
+const evilHost = await call({ url: '/doclib/api/state', headers: { host: 'evil.example', 'x-doclib-token': token } })
+check('api with foreign Host -> 403', evilHost.status === 403, evilHost.status)
+const crossSite = await call({ url: '/doclib/api/state', headers: { ...H, 'sec-fetch-site': 'cross-site', 'x-doclib-token': token } })
+check('api cross-site -> 403', crossSite.status === 403, crossSite.status)
+const ok = await call({ url: '/doclib/api/state', headers: { ...HOST, 'x-doclib-token': token } })
+check('api with token ok', ok.status === 200 && JSON.parse(ok.text).ok === true, ok.status)
+check('state has schema-backed fresh db', JSON.parse(ok.text).docs.length === 0)
+const opt = await call({ method: 'OPTIONS', url: '/doclib/api/state', headers: { ...HOST, origin: 'https://evil.example' } })
+check('OPTIONS -> 403', opt.status === 403, opt.status)
+
+/* ---- 2. sanitizer on writes ---- */
+const A = { ...HOST, 'x-doclib-token': token, 'content-type': 'application/json' }
+const evil = [
+  '<h1>标题</h1>',
+  '<p class="doc-meta" onclick="alert(1)" style="text-align:center;background:url(javascript:alert(1))">副题</p>',
+  '<script>window.pwn=1</script>',
+  '<img src=x onerror="alert(2)">',
+  '<a href="javascript:alert(3)">坏链</a>',
+  '<a href="&#106;avascript:alert(4)">坏链2</a>',
+  '<a href="https://example.com/x" onclick="x()">好链</a>',
+  '<iframe src="https://evil.example"></iframe>',
+  '<svg onload="alert(5)"><p>svg内</p></svg>',
+  '<p style="font-family:SimSun;font-size:18px;color:#ff0000;position:fixed;background-color:rgb(1,2,3)">样式段</p>',
+  '<p style="width:expression(alert(1))">表达式</p>',
+  '<div><blockquote><b>引</b><i>斜</i></blockquote></div>',
+  '<scr<script>ipt>alert(6)</script>',
+  '<!-- comment -->',
+].join('')
+
+const created = await call({ method: 'POST', url: '/doclib/api/docs', headers: A, body: { title: '安全测试', content: evil, tags: ['t1'] } })
+check('POST docs ok', created.status === 200, created.status)
+const doc = JSON.parse(created.text).doc
+const c = doc.content; if (process.env.DEBUG_TEST) console.log("CONTENT:", c)
+check('script dropped', !/<script/i.test(c) && !c.includes('window.pwn'))
+check('event handlers dropped', !/\son\w+\s*=/i.test(c))
+check('javascript: href dropped', !/javascript:/i.test(c))
+check('iframe/svg/img dropped with content', !/<iframe/i.test(c) && !/<svg/i.test(c) && !/<img/i.test(c) && !c.includes('svg内'))
+check('safe link kept + hardened', /<a href="https:\/\/example\.com\/x" target="_blank" rel="noopener noreferrer nofollow">好链<\/a>/.test(c), c.match(/<a[^>]*>好链<\/a>/))
+check('unsafe links kept as text only', /<a>坏链<\/a>/.test(c) && /<a>坏链2<\/a>/.test(c))
+check('class whitelist kept', /<p class="doc-meta" style="text-align:center">副题<\/p>/.test(c), c.slice(0, 220))
+check('style whitelist kept, position dropped', /style="font-family:SimSun;font-size:18px;color:#ff0000;background-color:rgb\(1,2,3\)"/.test(c), c.match(/样式段/))
+check('expression dropped', /<p>表达式<\/p>/.test(c), c.match(/<p[^>]*>表达式/))
+check('allowed structure kept', /<div><blockquote><b>引<\/b><i>斜<\/i><\/blockquote><\/div>/.test(c))
+check('nested <script> payload does not produce a script element', !/<script/i.test(c) && !/<scr</i.test(c), c.slice(-80))
+
+/* ---- 2b. images & tables in the sanitizer ---- */
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+const rich = await call({ method: 'POST', url: '/doclib/api/docs', headers: A, body: { title: '图文表格', content: [
+  '<p><img src="' + PNG + '" width="120" height="90" alt="小图" onerror="alert(1)" style="border:1px solid #ccc;position:fixed"></p>',
+  '<p><img src="https://evil.example/x.png" alt="远程图"></p>',
+  '<p><img src="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=" alt="svg"></p>',
+  '<table onclick="x()"><tr><th colspan="2" style="background-color:#eee;padding:4px">表头</th></tr><tr><td rowspan="2" style="border:1px solid #ccc;position:fixed">甲</td><td><script>bad()</script>乙</td></tr></table>',
+].join('') } })
+const rdoc = JSON.parse(rich.text).doc
+check('safe data image kept + attrs cleaned', rdoc && rdoc.content.includes('<img src="' + PNG + '" alt="小图" width="120" height="90" style="border:1px solid #ccc">') && !/onerror|position:fixed/i.test(rdoc.content), rdoc && rdoc.content.slice(0, 300))
+check('remote & svg images dropped', !/evil\.example|svg\+xml/i.test(rdoc.content))
+check('table structure + colspan kept, rowspan/handlers dropped', /<table><tr><th colspan="2" style="background-color:#eee;padding:4px">表头<\/th><\/tr><tr><td style="border:1px solid #ccc">甲<\/td><td>乙<\/td><\/tr><\/table>/.test(rdoc.content), rdoc.content.slice(-320))
+
+const huge = await call({ method: 'POST', url: '/doclib/api/docs', headers: A, body: { title: '超长', content: '<p>' + 'a'.repeat(8_100_000) + '</p>' } })
+const hugeDoc = JSON.parse(huge.text).doc
+check('content truncated to MAX_CONTENT_CHARS', huge.status === 200 && hugeDoc.content.length <= 8_000_000 && hugeDoc.content.length > 7_000_000, hugeDoc.content.length)
+
+const upd = await call({ method: 'PUT', url: '/doclib/api/docs/' + doc.id, headers: A, body: { title: '安全测试改', content: '<p>改过后</p><script>bad()</script>' } })
+check('PUT sanitiser applies', upd.status === 200 && JSON.parse(upd.text).doc.content === '<p>改过后</p>', upd.text.slice(0, 160))
+const miss = await call({ method: 'PUT', url: '/doclib/api/docs/nope', headers: A, body: { title: 'x' } })
+check('PUT missing -> 404', miss.status === 404, miss.status)
+
+/* ---- 3. atomic write artefacts: schemaVersion + backups ---- */
+const raw1 = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))
+check('db has schemaVersion 1', raw1.schemaVersion === 1)
+check('previous version kept as .bak', fs.existsSync(DB_FILE + '.bak'))
+const backupFiles = fs.readdirSync(path.join(DATA_DIR, 'backups')).filter(f => /^library-\d{4}-\d{2}-\d{2}\.json$/.test(f))
+check('daily backup exists', backupFiles.length === 1, backupFiles)
+check('lock file released after write', !fs.existsSync(path.join(DATA_DIR, 'library.lock')))
+
+/* ---- 4. corrupt library recovery ---- */
+const beforeCorrupt = JSON.parse((await call({ url: '/doclib/api/state', headers: { ...HOST, 'x-doclib-token': token } })).text)
+await fsp.writeFile(DB_FILE, '{"docs": [broken', 'utf8')
+const recovered = await call({ url: '/doclib/api/state', headers: { ...HOST, 'x-doclib-token': token } })
+const recJson = JSON.parse(recovered.text)
+check('recovers from .bak when library.json corrupt', recovered.status === 200 && recJson.docs.length >= 1, { status: recovered.status, docs: recJson.docs && recJson.docs.length })
+check('corrupt file kept aside', fs.readdirSync(DATA_DIR).some(f => /^library\.corrupt-\d+\.json$/.test(f)))
+check('library.json rewritten valid', (() => { try { JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); return true } catch { return false } })())
+
+/* ---- 5. stale lock is broken ---- */
+await fsp.writeFile(path.join(DATA_DIR, 'library.lock'), '99999 0', 'utf8')
+const old = new Date(Date.now() - 60_000)
+await fsp.utimes(path.join(DATA_DIR, 'library.lock'), old, old)
+const afterStale = await call({ method: 'POST', url: '/doclib/api/meta', headers: A, body: { tags: ['t1', 't2'] } })
+check('stale lock broken and request succeeds', afterStale.status === 200, afterStale.status)
+check('lock removed after stale recovery', !fs.existsSync(path.join(DATA_DIR, 'library.lock')))
+
+/* ---- 6. doclib_save tool sanitises ---- */
+check('tool registered', !!tool && tool.name === 'doclib_save')
+const toolOut = await tool.execute({ title: 'AI 安全', content: '<p onclick="alert(1)">正文</p><script>alert(2)</script><a href="javascript:alert(3)">链接</a>' })
+const st2 = JSON.parse((await call({ url: '/doclib/api/state', headers: { ...HOST, 'x-doclib-token': token } })).text)
+const aiDoc = st2.docs.find(d => d.id === toolOut.id)
+check('tool stored sanitised html', aiDoc && !/onclick|<script|javascript:/i.test(aiDoc.content) && aiDoc.content.includes('正文'), aiDoc && aiDoc.content.slice(0, 200))
+
+/* ---- 7. workspace docx watcher (the docx was created before apply; startup tick archives it) ---- */
+await new Promise(r => setTimeout(r, 2500))
+const st3 = JSON.parse((await call({ url: '/doclib/api/state', headers: { ...HOST, 'x-doclib-token': token } })).text)
+const wdoc = st3.docs.find(d => d.srcFile && d.srcFile.endsWith('watcher.docx'))
+check('workspace docx auto-archived', !!wdoc && wdoc.content.includes('自动归档测试正文') && wdoc.tags.length === 0, wdoc && wdoc.title)
+
+/* ---- 8. schema from the future is refused ---- */
+const good = fs.readFileSync(DB_FILE, 'utf8')
+await fsp.writeFile(DB_FILE, JSON.stringify({ schemaVersion: 99, docs: [] }), 'utf8')
+const futureGet = await call({ url: '/doclib/api/state', headers: { ...HOST, 'x-doclib-token': token } })
+const futurePost = await call({ method: 'POST', url: '/doclib/api/docs', headers: A, body: { title: 'x' } })
+check('future schema refused on read (409)', futureGet.status === 409, futureGet.status)
+check('future schema refused on write (409)', futurePost.status === 409, futurePost.status)
+await fsp.writeFile(DB_FILE, good, 'utf8')
+
+/* ---- 9. real .docx export ---- */
+const exportBody = {
+  title: '秋日书简', options: { indent: true, lh: '1.9', margin: 'normal' },
+  content: '<h1>秋日书简</h1><p class="doc-meta">梦安</p><p>你好，<strong>老朋友</strong>。</p><ul><li>甲</li><li>乙</li></ul><blockquote><p>引文</p></blockquote><table><tr><th>项目</th><th>金额</th></tr><tr><td>书</td><td>30</td></tr></table><p><img src="' + PNG + '" width="120" height="90" alt="小图"></p><p>见 <a href="https://example.com">链接</a></p><script>bad()</script>',
+}
+const exp = await call({ method: 'POST', url: '/doclib/api/export', headers: A, body: exportBody })
+const expJson = JSON.parse(exp.text)
+check('export ok', exp.status === 200 && expJson.ok === true && expJson.filename === '秋日书简.docx' && /wordprocessingml/.test(expJson.mime || ''), exp.text.slice(0, 160))
+const docxBuf = Buffer.from(expJson.dataBase64 || '', 'base64')
+check('export is a PK zip', docxBuf.length > 2000 && docxBuf.toString('latin1', 0, 2) === 'PK', docxBuf.length)
+const mammothMod = await import('mammoth')
+const mammoth = mammothMod.default || mammothMod
+const back = await mammoth.convertToHtml({ buffer: docxBuf })
+check('docx roundtrip: heading/meta/format/table/image/link', /<h1>秋日书简<\/h1>/.test(back.value) && back.value.includes('梦安') && back.value.includes('<strong>老朋友</strong>') && /<table>/.test(back.value) && back.value.includes('data:image/png;base64') && /href="https:\/\/example\.com"/.test(back.value), back.value.slice(0, 300))
+check('docx roundtrip: lists kept, script dropped', /<ul><li>甲<\/li><li>乙<\/li><\/ul>/.test(back.value) && !back.value.includes('bad()'))
+const expBad = await call({ method: 'POST', url: '/doclib/api/export', headers: A, body: { title: 'x', content: 12345 } })
+check('export tolerates odd content', expBad.status === 200 && JSON.parse(expBad.text).ok === true)
+
+/* ---- 10. AI: polish / streaming / cancellation ---- */
+aiQueue.push(JSON.stringify(['春风拂面。', '第二段润色。']))
+const pol = await call({ method: 'POST', url: '/doclib/api/ai/polish', headers: A, body: { blocks: ['春风来了。', '第二段。'] } })
+const polJ = JSON.parse(pol.text)
+check('ai polish returns per-paragraph results', polJ.ok === true && Array.isArray(polJ.results) && polJ.results.length === 2 && polJ.results[0] === '春风拂面。', pol.text.slice(0, 200))
+aiQueue.push('```json\n["甲改","乙改"]\n```')
+const pol2 = await call({ method: 'POST', url: '/doclib/api/ai/polish', headers: A, body: { blocks: ['甲', '乙'] } })
+check('ai polish tolerates fenced JSON', JSON.parse(pol2.text).ok === true && JSON.parse(pol2.text).results[1] === '乙改', pol2.text.slice(0, 200))
+aiQueue.push('["只有一段"]')
+const polBad = await call({ method: 'POST', url: '/doclib/api/ai/polish', headers: A, body: { blocks: ['甲', '乙'] } })
+const polBadJ = JSON.parse(polBad.text)
+check('ai polish rejects mismatched length', polBadJ.ok === false && /不一致/.test(polBadJ.error), polBadJ)
+const polEmpty = await call({ method: 'POST', url: '/doclib/api/ai/polish', headers: A, body: { blocks: [] } })
+check('ai polish rejects empty input', JSON.parse(polEmpty.text).ok === false)
+
+aiQueue.push('雨还在下，檐下的水声一阵紧似一阵。')
+const streamed = await call({ method: 'POST', url: '/doclib/api/ai/stream', headers: A, body: { action: 'continue', prev: '天暗下来了。', text: '我没有开灯。' } })
+const evs = streamed.text.split('\n\n').map(b => b.trim()).filter(Boolean).map(b => { try { return JSON.parse(b.replace(/^data:\s*/, '')) } catch { return null } }).filter(Boolean)
+check('ai stream responds as SSE', streamed.status === 200 && /text\/event-stream/.test(streamed.headers['content-type'] || ''), { status: streamed.status, ct: streamed.headers['content-type'] })
+check('ai stream emits start, delta*, done', evs[0] && evs[0].type === 'start' && evs.some(e => e.type === 'delta') && evs[evs.length - 1].type === 'done' && evs[evs.length - 1].result === '雨还在下，檐下的水声一阵紧似一阵。', evs.map(e => e.type))
+check('ai stream deltas concatenate to result', evs.filter(e => e.type === 'delta').map(e => e.text).join('') === evs[evs.length - 1].result)
+
+let aborted = false
+aiQueue.push(async function* (options) {
+  yield { type: 'block-start', index: 0, blockType: 'text' }
+  yield { type: 'text-delta', index: 0, text: '慢' }
+  await new Promise((_, rej) => {
+    const on = () => { aborted = true; rej(new Error('aborted')) }
+    if (options.signal.aborted) on(); else options.signal.addEventListener('abort', on, { once: true })
+  })
+})
+const cut = await call({ method: 'POST', url: '/doclib/api/ai/stream', headers: A, body: { action: 'continue', text: '测试' }, abortAfter: 120 })
+check('closing the stream aborts the model call', aborted === true && cut.ended === false && !cut.text.includes('"type":"error"'), { aborted, ended: cut.ended, tail: cut.text.slice(-80) })
+aiQueue.length = 0
+
+/* ---- 11. disposers ---- */
+for (const { d } of disposers) { if (typeof d === 'function') d() }
+check('route disposed', routeDisposed)
+check('tool disposed', toolDisposed)
+check('3 effects registered', disposers.length === 3, disposers.map(x => x.label))
+
+await new Promise(r => setTimeout(r, 200))
+await fsp.rm(TMP, { recursive: true, force: true })
+console.log(failed ? `\n${failed} FAILED` : '\nALL HOST TESTS PASSED')
+process.exit(failed ? 1 : 0)

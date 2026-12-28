@@ -1,0 +1,63 @@
+{
+  "name": "dsh-doclib-plugin",
+  "version": "0.1.0",
+  "description": "Document library + WPS-like editor with AI edit, AI continuation and real .docx export for DeepSeek Harness",
+  "license": "SEE LICENSE IN LICENSE",
+  "author": "祝梦安",
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "document-library",
+    "word-editor",
+    "docx",
+    "wps",
+    "ai-writing"
+  ],
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "files": [
+    "lib",
+    "ui/app.html",
+    "cordis.patch.yml",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=22",
+    "dsh": ">=0.4.0-rc.1 <0.5.0"
+  },
+  "scripts": {
+    "build": "node scripts/build-ui.mjs",
+    "lint": "node scripts/lint.mjs",
+    "test": "node test/host.test.mjs",
+    "check": "npm run lint && npm test",
+    "prepack": "npm run build"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.3.0",
+    "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-tools": "0.4.0-rc.1"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.3.0",
+    "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-tools": "0.4.0-rc.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  },
+  "dependencies": {
+    "jszip": "^3.10.1",
+    "mammoth": "^1.13.1"
+  }
+}

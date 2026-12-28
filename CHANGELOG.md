@@ -1,0 +1,33 @@
+# Changelog
+
+本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)；日期为本地日期（YYYY-MM-DD）。
+
+## [0.1.0] - 2026-12-28
+
+首个对外发布的版本。面向 DeepSeek Harness `0.4.0-rc.1`。
+
+### 新增
+
+- **左侧栏「文档库」入口**与内嵌面板（`lib/client.js`），可随时「返回会话」。
+- **文档库管理**：新建、导入 `.docx`、分组、标签、搜索、排序，内容自动保存。
+- **类 WPS 编辑器**：字体/字号/加粗/斜体/下划线/删除线、颜色、对齐、标题层级、引用、分隔线、日期、首行缩进、行距、页边距。
+- **插入图片与表格**：本地图片自动缩放压缩后内嵌；表格支持 1–12 行、1–8 列、表头、`colspan`；单元格内可继续编辑。
+- **右键「AI 修改」**：选中文字改选中部分，否则改整段；可撤销。
+- **AI 全文润色**（`POST /doclib/api/ai/polish`）：按段交给当前模型润色并逐段回填，整篇可撤销。
+- **流式空格续写**（`POST /doclib/api/ai/stream`，SSE）：增量写入续写建议，支持中途「停止」并真正中止模型调用；`Tab` 采纳 / `Esc` 忽略。
+- **真正的 `.docx` 导出**（`POST /doclib/api/export`，`lib/docx.js`）：OOXML 打包（样式、标题、列表、引用、代码块、表格、内嵌图片、超链接、页边距与行距）。
+- **AI 成稿自动入库**：`doclib_save` Agent 工具，以及工作区 `.docx` 定时扫描归档。
+- **`.docx` 导入增强**：mammoth 解析时内嵌 PNG/JPEG/GIF 图片为 data URL。
+- 完整工程化配套：`src/app.html`（界面源）+ `scripts/build-ui.mjs`（构建与 `--check`）、`scripts/lint.mjs`、`test/host.test.mjs`（无依赖测试）、`npm run build|lint|test|check`。
+
+### 安全与数据健壮性
+
+- 本地接口来源校验（`Host`/`Origin`/`Sec-Fetch-Site`）与每进程随机 `X-Doclib-Token`（`timingSafeEqual` 校验）。
+- 页面 CSP（内联脚本 sha256、禁止外部脚本/样式/连接）、iframe `sandbox`、`referrerpolicy=no-referrer`。
+- 宿主与前端双侧 HTML 白名单清洗器：移除脚本、事件属性、外链图片、SVG、`rowspan` 等；`style` 仅保留白名单属性。
+- 存储层：`schemaVersion` 校验、跨进程文件锁、临时文件 + `fsync` + 原子重命名、`.bak` 版本、每日备份（7 份）、损坏隔离并从备份恢复。
+- 请求体与内容上限：正文 800 万字符、单图 300 万字符、请求体 16/32 MB、导入 `.docx` 20 MB、文档 2000 篇。
+
+### 许可
+
+- 采用 **MITNC-1.0（MIT + NO CLAUDE）**，SPDX：`LicenseRef-MITNC-1.0`。
