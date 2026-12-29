@@ -2,6 +2,15 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)；日期为本地日期（YYYY-MM-DD）。
 
+## [0.1.1] - 2026-12-29
+
+发布方式升级：改由 GitHub Actions + npm Trusted Publishing（OIDC）自动发布，不再依赖 npm token 与 2FA。功能与 0.1.0 完全一致。
+
+### 新增
+
+- **GitHub Actions 发布工作流**（`.github/workflows/publish.yml`）：推送 `v*` 标签后，校验标签与 `package.json` 版本一致、重新构建 UI 并确认无差异、跑 lint 与测试，最后通过 OIDC 执行 `npm publish`（自动附带 provenance 证明）。
+- `package.json` 补充 `repository` / `homepage` / `bugs` 元数据（Trusted Publishing 要求仓库地址与 GitHub 仓库一致）。
+
 ## [0.1.0] - 2026-12-28
 
 首个对外发布的版本。面向 DeepSeek Harness `0.4.0-rc.1`。

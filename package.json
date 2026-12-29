@@ -1,9 +1,17 @@
 {
   "name": "dsh-doclib-plugin",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Document library + WPS-like editor with AI edit, AI continuation and real .docx export for DeepSeek Harness",
   "license": "SEE LICENSE IN LICENSE",
   "author": "祝梦安",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ZhuMengan/dsh-doclib-plugin.git"
+  },
+  "homepage": "https://github.com/ZhuMengan/dsh-doclib-plugin#readme",
+  "bugs": {
+    "url": "https://github.com/ZhuMengan/dsh-doclib-plugin/issues"
+  },
   "keywords": [
     "deepseek-harness",
     "dsh-plugin",
