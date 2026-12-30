@@ -1,18 +1,20 @@
 # dsh-doclib-plugin
 
-DeepSeek Harness 文档库插件：在 DSH 左侧栏提供一个文档库，并内嵌类 WPS 的正文编辑器，支持 AI 改稿、AI 全文润色、流式续写，以及真正的 `.docx` 导出。
+DeepSeek Harness 文档库插件：在 DSH 左侧栏提供一个文档库，支持 `.docx` / `.md` 导入与导出，点开文档时用系统浏览器弹出独立编辑窗口，内置类 WPS 的正文编辑器，支持 AI 改稿、AI 全文润色、流式续写。
 
 许可证：**MITNC-1.0（MIT + NO CLAUDE）**，见文末「许可」。
 
 ## 功能
 
-- **文档库**：分组、标签、搜索、排序；新建文档；导入本地 `.docx`（mammoth 解析，保留标题、列表、表格、链接与内嵌图片）。
+- **文档库**：分组、标签、搜索、排序；新建文档；导入本地 `.docx`（mammoth 解析，保留标题、列表、表格、链接与内嵌图片）和 `.md` / `.markdown`（标题、段落、强调、删除线、行内代码与围栏代码块、引用、有序/无序/嵌套列表、GFM 表格、链接、图片、分隔线；原始 HTML 一律转义，链接只放行 http/https/mailto/#）。
+- **新窗口编辑**：点开、新建或导入文档时，用系统浏览器（Edge / Chrome）打开一个独立编辑窗口（`/doclib/ui?doc=<id>`）；窗口里只有编辑器，标签页标题跟随文档名，改动自动保存回文档库，面板里的文档列表会自动刷新。
 - **类 WPS 编辑器**：字体、字号、加粗/斜体/下划线/删除线、文字颜色与底色、对齐、标题层级、引用、分隔线、日期、首行缩进、行距、页边距；编辑自动保存。
 - **图片与表格**：内容 → 工具条可插入本地图片（自动缩放压缩后以 data URL 内嵌）和表格（1–12 行、1–8 列）；插入后可直接在单元格内输入文字。
 - **右键「AI 修改」**：右键菜单保留剪切/复制/粘贴/全选，末尾多一项「AI 修改」；选中文字改选中部分，不选则改光标所在整段，支持撤销。
 - **AI 全文润色**：审阅 → 工具条「AI 全文润色」在确认后把正文逐段交给当前模型润色（保留标题、列表、表格、图片等结构），结束后整篇可一键撤销。
 - **空格续写（流式）**：在段末或空行按空格呼出续写建议，文字实时流式写入；生成中可点「停止」取消（会真正中止模型调用）；完成后 `Tab` 采纳、`Esc` 忽略，也可填写续写方向或「换个说法」。
 - **导出 `.docx`**：把当前文档（标题、元信息、正文样式、标题层级、引用、分隔线、有序/无序列表、表格、内嵌图片、超链接）导出为真正的 WordprocessingML 包，可直接用 Word / WPS 打开。
+- **导出 `.md`**：编辑视图顶栏「导出 MD」或卡片菜单「导出为 Markdown」，把文档转成 GFM Markdown 下载（文件名取自文档标题）。
 - **AI 成稿自动入库**：
   - 给 Agent 注册了 `doclib_save` 工具，AI 写出成稿后可直接存入文档库；
   - 定时扫描 `~/Documents/deepseek-harness` 下的 `.docx`，自动归档入库（可在 `DSH_WORKSPACE_ROOT` 指定其他目录）。
@@ -35,7 +37,7 @@ dsh plugin --profile desktop add dsh-doclib-plugin
 
 ```sh
 npm pack
-dsh plugin --profile desktop add ./dsh-doclib-plugin-0.1.0.tgz
+dsh plugin --profile desktop add ./dsh-doclib-plugin-0.1.1.tgz
 ```
 
 安装后重启 DeepSeek Harness 生效。
@@ -43,10 +45,10 @@ dsh plugin --profile desktop add ./dsh-doclib-plugin-0.1.0.tgz
 ## 使用
 
 1. 点左侧栏「文档库」。
-2. 新建文档或导入 `.docx`，直接编辑；内容自动保存到 `~/.dsh/doclib/library.json`。
+2. 点「新建文档」或「导入文档」（支持 `.docx` 与 `.md`），系统浏览器会弹出一个独立编辑窗口；内容自动保存到 `~/.dsh/doclib/library.json`，面板列表会自动刷新。
 3. 选中文字右键 →「AI 修改」，输入要求即可。
 4. 段末或空行按空格，续写建议流式出现，`Tab` 采纳 / `Esc` 忽略；生成中可点「停止」。
-5. 工具条可插入图片、表格，或点「AI 润色」对全文逐段润色；点「导出 Word」下载 `.docx`。
+5. 工具条可插入图片、表格，或点「AI 润色」对全文逐段润色；点「导出 Word」下载 `.docx`，点「导出 MD」下载 `.md`（卡片右上角「⋯」菜单里也有导出项）。
 6. 在会话中让 AI 写文档并「存到文档库」，或在工作区写入 `.docx`，都会出现在文档库里。
 
 标签和分组由用户手动维护，AI 不会自动打标签。
@@ -62,7 +64,7 @@ npm run check        # lint + test
 ```
 
 - `src/app.html` 是可读的界面源文件；`ui/app.html` 是 `npm run build` 的产物，也是随包发布的前端页面，**不要手改**。
-- `lib/index.js` 是 DSH 宿主插件（Web 路由 `/doclib`、数据存储、AI 调用、`doclib_save` 工具）；`lib/client.js` 注册左侧栏入口与 iframe 面板；`lib/docx.js` 是 `.docx` 导出器。
+- `lib/index.js` 是 DSH 宿主插件（Web 路由 `/doclib`、数据存储、AI 调用、`doclib_save` 工具）；`lib/client.js` 注册左侧栏入口与 iframe 面板；`lib/docx.js` 是 `.docx` 导出器；`lib/markdown.js` 是 Markdown ↔ 文档 HTML 转换；`lib/openwindow.js` 负责调用系统浏览器弹出独立编辑窗口。
 - `npm pack` 的 `prepack` 会先执行 `npm run build`；发布包只包含 `lib/`、`ui/app.html`、`cordis.patch.yml` 以及自动附带的 `LICENSE`、`README.md`、`package.json`。
 - 测试不访问网络也不调用真实模型：`test/host.test.mjs` 用内存中的假 `ctx`、假 HTTP 请求/响应与按队列返回的假 LLM。
 
@@ -83,6 +85,8 @@ npm run check        # lint + test
 - 流式续写与「停止」依赖宿主连接关闭触发中止，界面会丢弃已生成内容；已写入的草稿不会回滚到文档。
 - `.docx` 导出为简化子集：不支持页眉页脚、脚注尾注、批注、目录、形状/文本框、浮动（非内嵌）图片与精确分页；编辑器里的标题、引用、元信息、列表会映射为 Word 的内置样式或等价结构，用 mammoth 等工具读回时自定义样式（元信息、引用）可能会提示样式名不被识别（内容不受影响）。
 - 导入 `.docx` 为一次性快照，不保留原文件里的修订记录、批注、嵌入对象；GIF 以外的矢量图/EMF/WMF 可能无法显示。
+- 新窗口编辑依赖系统里装有 Edge 或 Chrome（找不到时退回系统默认浏览器）；DSH 桌面端（Electron）会拒绝页面内的 `window.open`，所以独立编辑窗口是系统浏览器窗口，不共享 DSH 面板里的状态，浏览器不可用时回退到面板内编辑。
+- Markdown 导入为实用子集：不支持 Setext 式下划线标题、引用式链接、脚注、任务列表、Mermaid 等扩展，内嵌 HTML 会被转义为文本；导出为简化 GFM，代码块不保留语言标记、表格列对齐会规整为默认、嵌套列表统一用 4 空格缩进。
 - 自动归档只读取 `.docx`，不写回原文件；仅监视 `~/Documents/deepseek-harness` 下的 `.docx`（可通过 `DSH_WORKSPACE_ROOT` 覆盖）。
 
 ## 许可

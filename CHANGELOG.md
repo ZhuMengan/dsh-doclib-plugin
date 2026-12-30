@@ -2,13 +2,24 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)；日期为本地日期（YYYY-MM-DD）。
 
-## [0.1.1] - 2026-12-29
-
-发布方式升级：改由 GitHub Actions + npm Trusted Publishing（OIDC）自动发布，不再依赖 npm token 与 2FA。功能与 0.1.0 完全一致。
+## [0.1.1] - 2026-12-30
 
 ### 新增
 
-- **GitHub Actions 发布工作流**（`.github/workflows/publish.yml`）：推送 `v*` 标签后，校验标签与 `package.json` 版本一致、重新构建 UI 并确认无差异、跑 lint 与测试，最后通过 OIDC 执行 `npm publish`（自动附带 provenance 证明）。
+- **新窗口编辑**：在文档库中新建、点开文档或导入文档时，用系统浏览器（Edge / Chrome）打开一个独立编辑窗口（`/doclib/ui?doc=<id>`），不再挤在侧栏面板里；独立窗口隐藏「返回会话」等面板按钮，标签页标题随文档名同步。DSH 桌面端（Electron）会拦截 `window.open`，因此由宿主 `lib/openwindow.js` 调用系统浏览器 `--new-window` 打开，找不到 Edge/Chrome 时退回系统默认浏览器；浏览器不可用时仍回退到面板内编辑。
+- **Markdown 导入**：`导入文档` 现支持 `.md` / `.markdown`（`lib/markdown.js`，零依赖）：标题、段落、加粗/斜体/删除线、行内代码、围栏代码块、引用（含嵌套）、有序/无序/嵌套列表、GFM 表格（含列对齐）、链接与自动链接、图片（data URL 或 http）、分隔线，忽略 YAML front matter；原始 HTML 一律转义，链接只放行 http/https/mailto/#，解析结果仍会经过白名单清洗。文档标题取首个 `h1`，没有 `h1` 时用文件名并自动补标题与「导入自 xxx.md」。
+- **Markdown 导出**：编辑视图顶栏新增「导出 MD」，卡片菜单新增「导出为 Markdown」（`POST /doclib/api/export-md`），把当前文档转回 GFM Markdown 下载（`.md`，文件名取自标题）。
+- 主面板停留在文档库时会定时（4 秒）以及窗口重新聚焦/切回前台时从后端刷新列表，独立窗口里的改动和删除能看到。
+
+### 改进
+
+- **界面圆角整体收紧**：按钮、卡片、输入框、弹窗、菜单等 66 处圆角按统一比例缩小（例如按钮 10px→5px、卡片 14px→6px、弹窗 16px→8px），观感更利落。
+- 「添加 Word」按钮改名为「导入文档」，文件选择器接受 `.docx / .doc / .md / .markdown / .txt / .html` 等。
+- 面板 iframe 的 `sandbox` 增加 `allow-popups allow-popups-to-escape-sandbox allow-downloads`。
+
+### 发布
+
+- **GitHub Actions 发布工作流**（`.github/workflows/publish.yml`）：推送 `v*` 标签后，校验标签与 `package.json` 版本一致、重新构建 UI 并确认无差异、跑 lint 与测试，最后通过 npm Trusted Publishing（OIDC）执行 `npm publish`（自动附带 provenance 证明），不再依赖 npm token 与 2FA。
 - `package.json` 补充 `repository` / `homepage` / `bugs` 元数据（Trusted Publishing 要求仓库地址与 GitHub 仓库一致）。
 
 ## [0.1.0] - 2026-12-28

@@ -8,6 +8,7 @@ import { createRequire } from 'node:module'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 
 const PLUGIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+process.env.DOCLIB_NO_BROWSER = '1' // never launch a real browser window from tests
 const TMP = await fsp.mkdtemp(path.join(os.tmpdir(), 'doclib-test-'))
 process.env.DSH_HOME = path.join(TMP, 'dsh')
 process.env.DSH_WORKSPACE_ROOT = path.join(TMP, 'ws')
@@ -211,9 +212,15 @@ check('corrupt file kept aside', fs.readdirSync(DATA_DIR).some(f => /^library\.c
 check('library.json rewritten valid', (() => { try { JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); return true } catch { return false } })())
 
 /* ---- 5. stale lock is broken ---- */
-await fsp.writeFile(path.join(DATA_DIR, 'library.lock'), '99999 0', 'utf8')
-const old = new Date(Date.now() - 60_000)
-await fsp.utimes(path.join(DATA_DIR, 'library.lock'), old, old)
+// The workspace watcher may hold/release the lock concurrently; retry if it unlinks our fake lock file.
+const fakeLock = path.join(DATA_DIR, 'library.lock')
+let fakeLockReady = false
+for (let attempt = 0; attempt < 20 && !fakeLockReady; attempt++) {
+  await fsp.writeFile(fakeLock, '99999 0', 'utf8')
+  const old = new Date(Date.now() - 60_000)
+  try { await fsp.utimes(fakeLock, old, old); fakeLockReady = true } catch (err) { if (!err || err.code !== 'ENOENT') throw err; await new Promise(r => setTimeout(r, 80)) }
+}
+check('stale lock fixture prepared', fakeLockReady)
 const afterStale = await call({ method: 'POST', url: '/doclib/api/meta', headers: A, body: { tags: ['t1', 't2'] } })
 check('stale lock broken and request succeeds', afterStale.status === 200, afterStale.status)
 check('lock removed after stale recovery', !fs.existsSync(path.join(DATA_DIR, 'library.lock')))
@@ -257,6 +264,46 @@ check('docx roundtrip: heading/meta/format/table/image/link', /<h1>秋日书简<
 check('docx roundtrip: lists kept, script dropped', /<ul><li>甲<\/li><li>乙<\/li><\/ul>/.test(back.value) && !back.value.includes('bad()'))
 const expBad = await call({ method: 'POST', url: '/doclib/api/export', headers: A, body: { title: 'x', content: 12345 } })
 check('export tolerates odd content', expBad.status === 200 && JSON.parse(expBad.text).ok === true)
+
+/* ---- 9c. Markdown import / export ---- */
+const mdSource = [
+  '---', 'title: 忽略', '---',
+  '# 秋日札记', '',
+  '第一段含 **加粗**、*斜体*、`行内代码` 与 [链接](https://example.com/x)。', '同段第二行。', '[~~旧~~*强调*链接](https://example.com/y) 与 ![图](https://example.com/a.png)。', '',
+  '## 小标题', '',
+  '> 引用一句', '',
+  '- 条目一', '- 条目二', '',
+  '1. 第一', '2. 第二', '',
+  '```js', 'const a = 1 < 2', '```', '',
+  '| 项目 | 金额 |', '| :--- | ---: |', '| 书 | 30 |', '',
+  '<script>alert(1)</script>',
+].join('\n')
+const mdi = await call({ method: 'POST', url: '/doclib/api/import', headers: A, body: { filename: '秋日札记.md', dataBase64: Buffer.from(mdSource).toString('base64') } })
+const mdiJ = JSON.parse(mdi.text)
+check('md import ok + title from h1', mdi.status === 200 && mdiJ.ok === true && mdiJ.title === '秋日札记', mdi.text.slice(0, 200))
+check('md import headings/format/lists/table/code/quote/link', /<h1>秋日札记<\/h1>/.test(mdiJ.content) && /<h2>小标题<\/h2>/.test(mdiJ.content) && /<strong>加粗<\/strong>/.test(mdiJ.content) && /<em>斜体<\/em>/.test(mdiJ.content) && /<code>行内代码<\/code>/.test(mdiJ.content) && /<ul><li>条目一<\/li><li>条目二<\/li><\/ul>/.test(mdiJ.content) && /<ol><li>第一<\/li><li>第二<\/li><\/ol>/.test(mdiJ.content) && /<blockquote>/.test(mdiJ.content) && /<pre><code>const a = 1 &lt; 2<\/code><\/pre>/.test(mdiJ.content) && /<table><thead><tr><th[^>]*>项目<\/th>.*<\/table>/.test(mdiJ.content) && /href="https:\/\/example\.com\/x"/.test(mdiJ.content) && /<a href="https:\/\/example\.com\/y"[^>]*><s>旧<\/s><em>强调<\/em>链接<\/a>/.test(mdiJ.content) && /<a href="https:\/\/example\.com\/a\.png"[^>]*>图<\/a>/.test(mdiJ.content), mdiJ.content && mdiJ.content.slice(0, 400))
+check('md import drops scripts', !/alert\(1\)<\/script/i.test(mdiJ.content) && !/<script/i.test(mdiJ.content))
+const mdNoH1 = await call({ method: 'POST', url: '/doclib/api/import', headers: A, body: { filename: '无标题.md', dataBase64: Buffer.from('只有正文').toString('base64') } })
+check('md import without h1 uses filename title', JSON.parse(mdNoH1.text).title === '无标题' && JSON.parse(mdNoH1.text).content.includes('<h1>无标题</h1>'))
+const badExt = await call({ method: 'POST', url: '/doclib/api/import', headers: A, body: { filename: 'x.pdf', dataBase64: Buffer.from('x').toString('base64') } })
+check('import rejects unsupported ext', JSON.parse(badExt.text).ok === false && /docx/.test(JSON.parse(badExt.text).error))
+
+const mdx = await call({ method: 'POST', url: '/doclib/api/export-md', headers: A, body: { title: '秋日/札记', content: exportBody.content } })
+const mdxJ = JSON.parse(mdx.text)
+const mdOut = Buffer.from(mdxJ.dataBase64 || '', 'base64').toString('utf8')
+check('md export ok + safe filename + mime', mdx.status === 200 && mdxJ.ok === true && mdxJ.filename === '秋日 札记.md' && /text\/markdown/.test(mdxJ.mime || ''), mdx.text.slice(0, 160))
+check('md export keeps heading/format/list/table/quote/link/image', /^# 秋日书简$/m.test(mdOut) && /\*\*老朋友\*\*/.test(mdOut) && /- 甲\n- 乙/.test(mdOut) && /^> 引文$/m.test(mdOut) && /\| 项目 \| 金额 \|/.test(mdOut) && /\[链接\]\(https:\/\/example\.com\)/.test(mdOut) && /!\[小图\]\(data:image\/png;base64,/.test(mdOut) && !/bad\(\)/.test(mdOut), mdOut.slice(0, 400))
+
+/* ---- 9d. open editor in a new window ---- */
+const owMissing = await call({ method: 'POST', url: '/doclib/api/open-window', headers: A, body: { docId: 'nope' } })
+check('open-window missing doc -> 404', owMissing.status === 404, owMissing.status)
+const ow = await call({ method: 'POST', url: '/doclib/api/open-window', headers: A, body: { docId: doc.id } })
+const owJ = JSON.parse(ow.text)
+check('open-window returns standalone editor url', ow.status === 200 && owJ.ok === true && /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\/doclib\/ui\?doc=/.test(owJ.url) && owJ.url.includes(encodeURIComponent(doc.id)) && owJ.skipped === true, ow.text.slice(0, 220))
+const owNoTok = await call({ method: 'POST', url: '/doclib/api/open-window', headers: H, body: { docId: doc.id } })
+check('open-window requires token', owNoTok.status === 401, owNoTok.status)
+const owUi = await call({ url: '/doclib/ui?doc=' + encodeURIComponent(doc.id), headers: H })
+check('standalone editor page served with token + standalone hooks', owUi.status === 200 && /<meta name="doclib-token"/.test(owUi.text) && owUi.text.includes('body.standalone') && owUi.text.includes("api('/open-window'"), owUi.status)
 
 /* ---- 10. AI: polish / streaming / cancellation ---- */
 aiQueue.push(JSON.stringify(['春风拂面。', '第二段润色。']))

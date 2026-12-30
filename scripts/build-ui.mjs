@@ -50,7 +50,7 @@ rep(
         </div>
       </header>`)
 
-rep('accept=".doc,.docx,.wps,.txt,.md,.rtf"', 'accept=".docx,.doc,.txt,.md,.html,.htm"')
+rep('accept=".doc,.docx,.wps,.txt,.md,.markdown,.rtf"', 'accept=".docx,.doc,.txt,.md,.markdown,.html,.htm"')
 
 /* ---------------- 2. copy tweaks ---------------- */
 rep('原型演示：选中文字后右键「AI 修改」，在弹出的框里写需求即可改稿', '选中文字后右键「AI 修改」，在弹出的框里写需求即可改稿；段末按空格可 AI 续写')
@@ -68,7 +68,7 @@ rep('删除后无法恢复（原型演示）。', '删除后无法恢复。')
     const help = `<h4>使用说明</h4>
   <div class="help-sub">文档库就在 DeepSeek Harness 里，右上角「返回会话」随时收起</div>
   <ol class="help-list">
-    <li><span class="help-num">1</span><div><b>文档库</b>：左侧按<b>分组</b>与<b>标签</b>筛选，也可以直接搜索；右上角「新建文档」写新文章，「添加 Word」把本地 <b>.docx</b> 文档收进来；卡片右上角「⋯」可以重命名、移动分组、管理标签、导出、删除。</div></li>
+    <li><span class="help-num">1</span><div><b>文档库</b>：左侧按<b>分组</b>与<b>标签</b>筛选，也可以直接搜索；右上角「新建文档」写新文章，「导入文档」把本地 <b>.docx / .md</b> 文档收进来；点开文档会在<b>新窗口</b>里编辑；卡片右上角「⋯」可以重命名、移动分组、管理标签、导出 Word / Markdown、删除。</div></li>
     <li><span class="help-num">2</span><div><b>AI 自动归档</b>：在会话里让 AI 写文档并<b>存入文档库</b>，它会直接出现在这里（标「AI 生成」）；AI 在工作区里写出的 Word（.docx）文档也会自动收进来（标「AI 生成 · 自动归档」）。</div></li>
     <li><span class="help-num">3</span><div><b>AI 修改</b>：打开文档，选中文字点<b>右键</b>，菜单最下面是「AI 修改」→ 在弹出的框里写要求（比如「更克制一点」），AI 直接把选中的文字改好；不选文字直接右键，就改光标所在的整段。</div></li>
     <li><span class="help-num">4</span><div><b>空格续写</b>：把光标放到某段末尾（或空行）按<b>空格</b>，会出现灰色的 AI 续写建议；<b>Tab</b> 采纳、<b>Esc</b> 忽略，下方浮条里还能写续写方向，或点「换个说法」重新生成。</div></li>
@@ -94,7 +94,7 @@ rep('  演示指引\n</button>', '  使用说明\n</button>')
 .paper th,.paper td{border:1px solid #C9CFDA;padding:6px 10px;text-align:left;vertical-align:top;min-width:36px}
 .paper th{background:#F1F4F9;font-weight:600}
 .paper td p,.paper th p,.paper td,.paper th{text-indent:0}
-.paper img{max-width:100%;height:auto;display:inline-block;margin:4px 0;border-radius:4px;vertical-align:middle}
+.paper img{max-width:100%;height:auto;display:inline-block;margin:4px 0;border-radius:2px;vertical-align:middle}
 .modal-row{display:flex;align-items:center;gap:10px;margin-top:10px}
 .modal-row label{width:52px;font-size:13px;color:#4B5563;flex:none}
 .modal-row .modal-input{margin-top:0}
@@ -249,6 +249,33 @@ function sanitizeDocHtml(html){
 
 /* ================= data ================= */`)
 
+rep(`function requestEditDoc(id, opts){
+  openEditor(id, opts);
+}`, `function requestEditDoc(id, opts){
+  opts = opts || {};
+  if (new URLSearchParams(location.search).get('doc')) { openEditor(id, opts); return; }
+  function directOpen(){
+    let win = null;
+    try {
+      const w = 1280, h = 880;
+      const left = Math.max(0, Math.round(((screen.availWidth || w) - w) / 2));
+      const top = Math.max(0, Math.round(((screen.availHeight || h) - h - 40) / 2));
+      const url = '/doclib/ui?doc=' + encodeURIComponent(id) + (opts.newDoc ? '&new=1' : '');
+      win = window.open(url, 'doclib-editor-' + id, 'popup=yes,width=' + w + ',height=' + h + ',left=' + left + ',top=' + top);
+    } catch (e) { win = null; }
+    if (win && !win.closed) { try { win.focus(); } catch (e) {} return; }
+    openEditor(id, opts);
+  }
+  api('/open-window', { method: 'POST', body: JSON.stringify({ docId: id, newDoc: !!opts.newDoc }) }).then(j => {
+    if (j && j.launched) {
+      const doc = getDoc(id);
+      toast('已在新窗口打开《' + ((doc && doc.title) || '文档') + '》', { duration: 2400 });
+      return;
+    }
+    directOpen();
+  }).catch(directOpen);
+}`)
+
 rep('state.docs = seedDocs();', 'state.docs = [];')
 
 /* ---------------- 5b. streaming AI helper (SSE over fetch) ---------------- */
@@ -354,15 +381,16 @@ rep(`      state.groups.push(v); state.groupColors[v] = GROUP_PALETTE[(state.gro
     s = s.slice(0, i) + `$('#fileInput').addEventListener('change', async e => {
   const f = e.target.files && e.target.files[0]; e.target.value = '';
   if (!f) return;
-  const title = (f.name.replace(/\\.[^.]+$/, '') || '导入的文档').slice(0, 60);
+  let title = (f.name.replace(/\\.[^.]+$/, '') || '导入的文档').slice(0, 60);
   const ext = (f.name.split('.').pop() || '').toLowerCase();
   try {
     let content = '';
-    if (ext === 'docx') {
-      toast('正在解析 Word 文档…', { duration: 1800 });
+    if (ext === 'docx' || ext === 'md' || ext === 'markdown') {
+      toast(ext === 'docx' ? '正在解析 Word 文档…' : '正在解析 Markdown 文档…', { duration: 1800 });
       const b64 = await fileToBase64(f);
       const j = await api('/import', { method: 'POST', body: JSON.stringify({ filename: f.name, dataBase64: b64 }) });
       content = j.content;
+      if (j.title) title = String(j.title).slice(0, 80);
     } else if (ext === 'doc') {
       toast('旧版 .doc 暂不能解析，请在 Word/WPS 里另存为 .docx 后再添加', { duration: 3800 }); return;
     } else if (ext === 'html' || ext === 'htm') {
@@ -376,7 +404,7 @@ rep(`      state.groups.push(v); state.groupColors[v] = GROUP_PALETTE[(state.gro
     const group = (state.filterGroup && state.filterGroup !== 'all') ? state.filterGroup : '';
     const j2 = await api('/docs', { method: 'POST', body: JSON.stringify({ title: title, content: content, group: group, tags: ['待整理'], source: 'import' }) });
     state.docs.unshift(j2.doc);
-    openEditor(j2.doc.id);
+    requestEditDoc(j2.doc.id);
     toast('已把《' + title + '》添加到文档库', { duration: 2600 });
   } catch (err) { toast('导入失败：' + err.message, { duration: 3800 }); }
 });
@@ -399,7 +427,7 @@ function fileToBase64(f){ return new Promise((res, rej) => { const r = new FileR
     const j = await api('/docs', { method: 'POST', body: JSON.stringify({ title: '未命名文档', content: content, group: group, tags: [], source: 'manual' }) });
     state.docs.unshift(j.doc);
     if (group && !state.groups.includes(group)) { state.groups.push(group); saveMeta(); }
-    openEditor(j.doc.id, { newDoc: true });
+    requestEditDoc(j.doc.id, { newDoc: true });
   } catch (err) { toast('新建文档失败：' + err.message, { duration: 3600 }); }
 }
 
@@ -410,8 +438,13 @@ function fileToBase64(f){ return new Promise((res, rej) => { const r = new FileR
 /* ---------------- 8. save indicator / syncDoc ---------------- */
 rep(`  doc.margin = paper.dataset.margin || 'normal';
 }`, `  doc.margin = paper.dataset.margin || 'normal';
+  if (document.body.classList.contains('standalone')) document.title = (doc.title || '未命名文档') + ' · 文档库';
   queueDocSave(doc, 80);
 }`)
+rep(`  $('#crumbTitle').textContent = t || '未命名文档';`, `  $('#crumbTitle').textContent = t || '未命名文档';
+  if (document.body.classList.contains('standalone')) document.title = (t || '未命名文档') + ' · 文档库';`)
+rep(`  $('#crumbTitle').textContent = doc.title || '未命名文档';`, `  $('#crumbTitle').textContent = doc.title || '未命名文档';
+  if (document.body.classList.contains('standalone')) document.title = (doc.title || '未命名文档') + ' · 文档库';`)
 rep(`  if (mode === 'saving') { el.className = 'save-state saving'; el.innerHTML = '<span class="save-dot"></span>正在保存…'; }
   else {`, `  if (mode === 'saving') { el.className = 'save-state saving'; el.innerHTML = '<span class="save-dot"></span>正在保存…'; }
   else if (mode === 'error') { el.className = 'save-state error'; el.innerHTML = '保存失败，改动只在本地，请稍后重试'; }
@@ -637,14 +670,40 @@ async function exportDoc(id){
     if (btn) btn.disabled = false;
   }
 }
+let exportingMdId = null;
+async function exportMd(id){
+  const doc = getDoc(id); if (!doc) return;
+  if (exportingMdId) { toast('上一份文档还在导出，请稍候', { duration: 1800 }); return; }
+  exportingMdId = id;
+  if (state.view === 'editor' && state.currentDocId === id) { try { syncDoc(); } catch (e) {} }
+  const btn = $('#exportMdTopBtn'); if (btn && state.currentDocId === id) btn.disabled = true;
+  try {
+    const j = await api('/export-md', { method: 'POST', body: JSON.stringify({ title: doc.title || '文档', content: doc.content || '' }) });
+    const bin = atob(String(j.dataBase64 || ''));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const blob = new Blob([bytes], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = j.filename || ((doc.title || '文档') + '.md');
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast('已导出《' + doc.title + '》为 Markdown（.md，' + Math.max(1, Math.round((j.bytes || bytes.length) / 1024)) + ' KB）', { duration: 2800 });
+  } catch (e) {
+    toast('导出 Markdown 失败：' + e.message, { duration: 3800 });
+  } finally {
+    exportingMdId = null;
+    if (btn) btn.disabled = false;
+  }
+}
 
 ` + s.slice(j)
   }
 }
 
 /* ---------------- 9c. image & table insertion ---------------- */
-rep('<input type="file" id="fileInput" class="hidden" accept=".docx,.doc,.txt,.md,.html,.htm">',
-  '<input type="file" id="fileInput" class="hidden" accept=".docx,.doc,.txt,.md,.html,.htm">\n<input type="file" id="imageInput" class="hidden" accept="image/png,image/jpeg,image/gif">')
+rep('<input type="file" id="fileInput" class="hidden" accept=".docx,.doc,.txt,.md,.markdown,.html,.htm">',
+  '<input type="file" id="fileInput" class="hidden" accept=".docx,.doc,.txt,.md,.markdown,.html,.htm">\n<input type="file" id="imageInput" class="hidden" accept="image/png,image/jpeg,image/gif">')
 
 rep(`  const ins = e.target.closest('[data-insert]');
   if (ins) {
@@ -785,6 +844,22 @@ document.addEventListener('change', e => {
   if (i < 0 || j < 0) misses.push('MISS: boot block')
   else {
     const boot = `/* ================= boot ================= */
+let libraryRefreshBusy = false;
+async function refreshLibraryFromServer(){
+  if (libraryRefreshBusy) return;
+  if (!$('#popover').classList.contains('hidden') || !$('#modal').classList.contains('hidden')) return;
+  libraryRefreshBusy = true;
+  try {
+    const j = await api('/state');
+    state.docs = (j.docs || []).slice();
+    state.groups = j.groups || [];
+    state.groupColors = j.groupColors || {};
+    state.tags = j.tags || [];
+    state.ai = j.ai || {};
+    if (state.view === 'library' && document.visibilityState === 'visible') renderLibrary();
+  } catch (err) {}
+  finally { libraryRefreshBusy = false; }
+}
 async function bootFromServer(){
   try {
     const j = await api('/state');
@@ -796,7 +871,18 @@ async function bootFromServer(){
   } catch (err) {
     toast('连接文档库后端失败：' + err.message, { duration: 6000 });
   }
+  const params = new URLSearchParams(location.search);
+  const docId = params.get('doc');
+  if (docId) {
+    document.body.classList.add('standalone');
+    if (getDoc(docId)) { openEditor(docId, { newDoc: params.get('new') === '1' }); return; }
+    toast('文档不存在或已被删除', { duration: 5200 });
+    return;
+  }
   renderLibrary();
+  setInterval(() => { if (state.view === 'library' && document.visibilityState === 'visible') refreshLibraryFromServer(); }, 4000);
+  window.addEventListener('focus', () => { if (state.view === 'library') refreshLibraryFromServer(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && state.view === 'library') refreshLibraryFromServer(); });
 }
 bootFromServer();
 })();
