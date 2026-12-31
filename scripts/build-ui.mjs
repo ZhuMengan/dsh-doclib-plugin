@@ -68,7 +68,7 @@ rep('删除后无法恢复（原型演示）。', '删除后无法恢复。')
     const help = `<h4>使用说明</h4>
   <div class="help-sub">文档库就在 DeepSeek Harness 里，右上角「返回会话」随时收起</div>
   <ol class="help-list">
-    <li><span class="help-num">1</span><div><b>文档库</b>：左侧按<b>分组</b>与<b>标签</b>筛选，也可以直接搜索；右上角「新建文档」写新文章，「导入文档」把本地 <b>.docx / .md</b> 文档收进来；点开文档会在<b>新窗口</b>里编辑；卡片右上角「⋯」可以重命名、移动分组、管理标签、导出 Word / Markdown、删除。</div></li>
+    <li><span class="help-num">1</span><div><b>文档库</b>：左侧按<b>分组</b>与<b>标签</b>筛选，也可以直接搜索；右上角「新建文档」写新文章，「导入文档」把本地 <b>.docx / .md</b> 文档收进来；点开文档会在<b>独立窗口</b>（无标签栏、无地址栏）里编辑；卡片右上角「⋯」可以重命名、移动分组、管理标签、导出 Word / Markdown、删除。</div></li>
     <li><span class="help-num">2</span><div><b>AI 自动归档</b>：在会话里让 AI 写文档并<b>存入文档库</b>，它会直接出现在这里（标「AI 生成」）；AI 在工作区里写出的 Word（.docx）文档也会自动收进来（标「AI 生成 · 自动归档」）。</div></li>
     <li><span class="help-num">3</span><div><b>AI 修改</b>：打开文档，选中文字点<b>右键</b>，菜单最下面是「AI 修改」→ 在弹出的框里写要求（比如「更克制一点」），AI 直接把选中的文字改好；不选文字直接右键，就改光标所在的整段。</div></li>
     <li><span class="help-num">4</span><div><b>空格续写</b>：把光标放到某段末尾（或空行）按<b>空格</b>，会出现灰色的 AI 续写建议；<b>Tab</b> 采纳、<b>Esc</b> 忽略，下方浮条里还能写续写方向，或点「换个说法」重新生成。</div></li>

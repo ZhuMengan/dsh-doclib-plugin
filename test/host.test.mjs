@@ -304,6 +304,12 @@ const owNoTok = await call({ method: 'POST', url: '/doclib/api/open-window', hea
 check('open-window requires token', owNoTok.status === 401, owNoTok.status)
 const owUi = await call({ url: '/doclib/ui?doc=' + encodeURIComponent(doc.id), headers: H })
 check('standalone editor page served with token + standalone hooks', owUi.status === 200 && /<meta name="doclib-token"/.test(owUi.text) && owUi.text.includes('body.standalone') && owUi.text.includes("api('/open-window'"), owUi.status)
+check('standalone page ships an inline favicon for the app window', /<link rel="icon" href="data:image\/svg\+xml,/.test(owUi.text))
+const owMod = await import(pathToFileURL(path.join(PLUGIN, 'lib/openwindow.js')).href)
+const appArgs = owMod.appWindowArgs('http://127.0.0.1:1/doclib/ui?doc=x', 'C:/tmp/prof')
+check('app window uses --app= mode + dedicated profile (not a browser tab)', appArgs.includes('--app=http://127.0.0.1:1/doclib/ui?doc=x') && appArgs.includes('--user-data-dir=C:/tmp/prof') && appArgs.includes('--no-first-run') && !appArgs.includes('--new-window'), appArgs)
+check('app profile dir is isolated under dsh-doclib', /dsh-doclib[\\/]app-window$/.test(owMod.appProfileDir()), owMod.appProfileDir())
+check('open-window reports app mode when skipped is false / skipped in tests', owJ.mode === '' && owJ.skipped === true, ow.text.slice(0, 220))
 
 /* ---- 10. AI: polish / streaming / cancellation ---- */
 aiQueue.push(JSON.stringify(['春风拂面。', '第二段润色。']))

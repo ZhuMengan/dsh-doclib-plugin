@@ -86,7 +86,9 @@ if (exists('ui/app.html')) {
     try { new vm.Script(scripts[0][1], { filename: 'ui/app.html' }) } catch (e) { fail('ui/app.html inline script: ' + e.message) }
   }
   if (/<script[^>]*\ssrc=/i.test(html)) fail('ui/app.html must not load external scripts (CSP forbids them)')
-  if (/<link[^>]*\shref=/i.test(html)) fail('ui/app.html must not load external stylesheets')
+  // inline <link rel="icon" href="data:..."> is allowed (app-window favicon); anything else loading a href is not
+  if (/<link[^>]*\shref=/i.test(html.replace(/<link[^>]*\srel="icon"[^>]*>/gi, ''))) fail('ui/app.html must not load external stylesheets')
+  if (/<link[^>]*\shref=["']?(?:https?:)?\/\//i.test(html)) fail('ui/app.html must not reference external resources')
   if (/原型演示|暂未接入|暂未支持/.test(html)) fail('ui/app.html still contains prototype placeholder copy')
   if (!/^<!doctype html>/i.test(html.trimStart())) fail('ui/app.html should start with <!doctype html>')
   try { execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'build-ui.mjs'), '--check'], { cwd: ROOT, stdio: 'pipe' }) } catch (e) { fail('ui/app.html is stale or build-ui failed: ' + String(e.stderr || e.message).slice(0, 300)) }
