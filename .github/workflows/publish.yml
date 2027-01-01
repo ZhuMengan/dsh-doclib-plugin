@@ -47,5 +47,17 @@ jobs:
           npm run lint
           npm test
 
+      - name: Check whether this version is already on npm
+        id: npm_check
+        run: |
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          if npm view "dsh-doclib-plugin@$PKG_VERSION" version >/dev/null 2>&1; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+            echo "dsh-doclib-plugin@$PKG_VERSION 已经在 npm 上（可能由本地 token 发布），跳过 OIDC 发布。"
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Publish to npm (OIDC)
+        if: steps.npm_check.outputs.published != 'true'
         run: npm publish --access public
