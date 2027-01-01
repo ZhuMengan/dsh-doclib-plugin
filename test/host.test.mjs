@@ -134,6 +134,7 @@ check('api cross-site -> 403', crossSite.status === 403, crossSite.status)
 const ok = await call({ url: '/doclib/api/state', headers: { ...HOST, 'x-doclib-token': token } })
 check('api with token ok', ok.status === 200 && JSON.parse(ok.text).ok === true, ok.status)
 check('state has schema-backed fresh db', JSON.parse(ok.text).docs.length === 0)
+check('state ships default theme ink', JSON.parse(ok.text).theme === 'ink', JSON.parse(ok.text).theme)
 const opt = await call({ method: 'OPTIONS', url: '/doclib/api/state', headers: { ...HOST, origin: 'https://evil.example' } })
 check('OPTIONS -> 403', opt.status === 403, opt.status)
 
@@ -225,6 +226,17 @@ const afterStale = await call({ method: 'POST', url: '/doclib/api/meta', headers
 check('stale lock broken and request succeeds', afterStale.status === 200, afterStale.status)
 check('lock removed after stale recovery', !fs.existsSync(path.join(DATA_DIR, 'library.lock')))
 
+/* ---- 5b. colour theme preference ---- */
+const metaTheme = await call({ method: 'POST', url: '/doclib/api/meta', headers: A, body: { theme: 'pine' } })
+check('meta saves valid theme', metaTheme.status === 200 && JSON.parse(metaTheme.text).theme === 'pine', metaTheme.text.slice(0, 160))
+const stTheme = JSON.parse((await call({ url: '/doclib/api/state', headers: { ...HOST, 'x-doclib-token': token } })).text)
+check('state reflects saved theme', stTheme.theme === 'pine', stTheme.theme)
+const metaBadTheme = await call({ method: 'POST', url: '/doclib/api/meta', headers: A, body: { theme: 'neon', tags: ['t3'] } })
+check('meta ignores unknown theme and keeps current', metaBadTheme.status === 200 && JSON.parse(metaBadTheme.text).theme === 'pine' && JSON.parse(metaBadTheme.text).tags.includes('t3'), metaBadTheme.text.slice(0, 160))
+const metaKeepTheme = await call({ method: 'POST', url: '/doclib/api/meta', headers: A, body: { groups: ['甲'] } })
+check('meta without theme keeps saved theme', JSON.parse(metaKeepTheme.text).theme === 'pine', metaKeepTheme.text.slice(0, 160))
+await call({ method: 'POST', url: '/doclib/api/meta', headers: A, body: { theme: 'ink' } })
+
 /* ---- 6. doclib_save tool sanitises ---- */
 check('tool registered', !!tool && tool.name === 'doclib_save')
 const toolOut = await tool.execute({ title: 'AI 安全', content: '<p onclick="alert(1)">正文</p><script>alert(2)</script><a href="javascript:alert(3)">链接</a>' })
@@ -239,13 +251,20 @@ const wdoc = st3.docs.find(d => d.srcFile && d.srcFile.endsWith('watcher.docx'))
 check('workspace docx auto-archived', !!wdoc && wdoc.content.includes('自动归档测试正文') && wdoc.tags.length === 0, wdoc && wdoc.title)
 
 /* ---- 8. schema from the future is refused ---- */
+// Write the out-of-band fixtures atomically (tmp + rename) so the background workspace
+// watcher never reads a half-written library.json and mistakes it for a corrupt file.
+const writeDbAtomic = async text => {
+  const tmp = DB_FILE + '.test-' + process.pid + '.tmp'
+  await fsp.writeFile(tmp, text, 'utf8')
+  await fsp.rename(tmp, DB_FILE)
+}
 const good = fs.readFileSync(DB_FILE, 'utf8')
-await fsp.writeFile(DB_FILE, JSON.stringify({ schemaVersion: 99, docs: [] }), 'utf8')
+await writeDbAtomic(JSON.stringify({ schemaVersion: 99, docs: [] }))
 const futureGet = await call({ url: '/doclib/api/state', headers: { ...HOST, 'x-doclib-token': token } })
 const futurePost = await call({ method: 'POST', url: '/doclib/api/docs', headers: A, body: { title: 'x' } })
 check('future schema refused on read (409)', futureGet.status === 409, futureGet.status)
 check('future schema refused on write (409)', futurePost.status === 409, futurePost.status)
-await fsp.writeFile(DB_FILE, good, 'utf8')
+await writeDbAtomic(good)
 
 /* ---- 9. real .docx export ---- */
 const exportBody = {
@@ -281,7 +300,7 @@ const mdSource = [
 const mdi = await call({ method: 'POST', url: '/doclib/api/import', headers: A, body: { filename: '秋日札记.md', dataBase64: Buffer.from(mdSource).toString('base64') } })
 const mdiJ = JSON.parse(mdi.text)
 check('md import ok + title from h1', mdi.status === 200 && mdiJ.ok === true && mdiJ.title === '秋日札记', mdi.text.slice(0, 200))
-check('md import headings/format/lists/table/code/quote/link', /<h1>秋日札记<\/h1>/.test(mdiJ.content) && /<h2>小标题<\/h2>/.test(mdiJ.content) && /<strong>加粗<\/strong>/.test(mdiJ.content) && /<em>斜体<\/em>/.test(mdiJ.content) && /<code>行内代码<\/code>/.test(mdiJ.content) && /<ul><li>条目一<\/li><li>条目二<\/li><\/ul>/.test(mdiJ.content) && /<ol><li>第一<\/li><li>第二<\/li><\/ol>/.test(mdiJ.content) && /<blockquote>/.test(mdiJ.content) && /<pre><code>const a = 1 &lt; 2<\/code><\/pre>/.test(mdiJ.content) && /<table><thead><tr><th[^>]*>项目<\/th>.*<\/table>/.test(mdiJ.content) && /href="https:\/\/example\.com\/x"/.test(mdiJ.content) && /<a href="https:\/\/example\.com\/y"[^>]*><s>旧<\/s><em>强调<\/em>链接<\/a>/.test(mdiJ.content) && /<a href="https:\/\/example\.com\/a\.png"[^>]*>图<\/a>/.test(mdiJ.content), mdiJ.content && mdiJ.content.slice(0, 400))
+check('md import headings/format/lists/table/code/quote/link', /<h1>秋日札记<\/h1>/.test(mdiJ.content) && /<h2>小标题<\/h2>/.test(mdiJ.content) && /<strong>加粗<\/strong>/.test(mdiJ.content) && /<em>斜体<\/em>/.test(mdiJ.content) && /<code>行内代码<\/code>/.test(mdiJ.content) && /<ul><li>条目一<\/li><li>条目二<\/li><\/ul>/.test(mdiJ.content) && /<ol><li>第一<\/li><li>第二<\/li><\/ol>/.test(mdiJ.content) && /<blockquote>/.test(mdiJ.content) && /<pre><code class="language-js">const a = 1 &lt; 2<\/code><\/pre>/.test(mdiJ.content) && /<table><thead><tr><th[^>]*>项目<\/th>.*<\/table>/.test(mdiJ.content) && /href="https:\/\/example\.com\/x"/.test(mdiJ.content) && /<a href="https:\/\/example\.com\/y"[^>]*><s>旧<\/s><em>强调<\/em>链接<\/a>/.test(mdiJ.content) && /<a href="https:\/\/example\.com\/a\.png"[^>]*>图<\/a>/.test(mdiJ.content), mdiJ.content && mdiJ.content.slice(0, 400))
 check('md import drops scripts', !/alert\(1\)<\/script/i.test(mdiJ.content) && !/<script/i.test(mdiJ.content))
 const mdNoH1 = await call({ method: 'POST', url: '/doclib/api/import', headers: A, body: { filename: '无标题.md', dataBase64: Buffer.from('只有正文').toString('base64') } })
 check('md import without h1 uses filename title', JSON.parse(mdNoH1.text).title === '无标题' && JSON.parse(mdNoH1.text).content.includes('<h1>无标题</h1>'))
@@ -294,6 +313,68 @@ const mdOut = Buffer.from(mdxJ.dataBase64 || '', 'base64').toString('utf8')
 check('md export ok + safe filename + mime', mdx.status === 200 && mdxJ.ok === true && mdxJ.filename === '秋日 札记.md' && /text\/markdown/.test(mdxJ.mime || ''), mdx.text.slice(0, 160))
 check('md export keeps heading/format/list/table/quote/link/image', /^# 秋日书简$/m.test(mdOut) && /\*\*老朋友\*\*/.test(mdOut) && /- 甲\n- 乙/.test(mdOut) && /^> 引文$/m.test(mdOut) && /\| 项目 \| 金额 \|/.test(mdOut) && /\[链接\]\(https:\/\/example\.com\)/.test(mdOut) && /!\[小图\]\(data:image\/png;base64,/.test(mdOut) && !/bad\(\)/.test(mdOut), mdOut.slice(0, 400))
 
+/* ---- 9c2. extended Markdown syntax (0.1.3) ---- */
+const mdExtra = [
+  'Setext 大标题',
+  '============',
+  '',
+  '副标题 Setext',
+  '------------',
+  '',
+  '##### 五级标题',
+  '',
+  '###### 六级标题',
+  '',
+  '段落含 ~下标~ 与 ^上标^，还有 ~~删除~~ 和 **粗体**，访问 https://example.com/a?b=1&c=2。',
+  '',
+  '参考链接 [说明][ref1] 与 [ref2] 以及 ![图][pic1]。',
+  '',
+  '[ref1]: https://example.com/ref1 "标题一"',
+  '[ref2]: https://example.com/ref2',
+  '[pic1]: https://example.com/pic.png',
+  '',
+  '    缩进代码 <tag>',
+  '',
+  '- [ ] 待办一',
+  '- [x] 已完成二',
+  '- 普通项',
+  '',
+  '```python',
+  'print(1 < 2)',
+  '```',
+  '',
+  '| 左 | 中 | 右 |',
+  '| :--- | :---: | ---: |',
+  '| a | b | c |',
+  '',
+  '实体 &amp; &lt;tag&gt; 结束',
+].join('\n')
+const mde = await call({ method: 'POST', url: '/doclib/api/import', headers: A, body: { filename: '新语法.md', dataBase64: Buffer.from(mdExtra).toString('base64') } })
+const mdeJ = JSON.parse(mde.text)
+const mdeC = mdeJ.content || ''
+check('md extra: setext + h5/h6 headings', /<h1>Setext 大标题<\/h1>/.test(mdeC) && /<h2>副标题 Setext<\/h2>/.test(mdeC) && /<h5>五级标题<\/h5>/.test(mdeC) && /<h6>六级标题<\/h6>/.test(mdeC), mdeC.slice(0, 300))
+check('md extra: sub/sup/strike/bare url', /<sub>下标<\/sub>/.test(mdeC) && /<sup>上标<\/sup>/.test(mdeC) && /<s>删除<\/s>/.test(mdeC) && /<a href="https:\/\/example\.com\/a\?b=1&amp;c=2"[^>]*>https:\/\/example\.com\/a\?b=1&amp;c=2<\/a>/.test(mdeC), mdeC.match(/<p>段落.*?<\/p>/)?.[0])
+check('md extra: reference links & shortcut & promoted image link', /<a href="https:\/\/example\.com\/ref1"[^>]*>说明<\/a>/.test(mdeC) && /<a href="https:\/\/example\.com\/ref2"[^>]*>ref2<\/a>/.test(mdeC) && /<a href="https:\/\/example\.com\/pic\.png"[^>]*>图<\/a>/.test(mdeC), mdeC.match(/参考链接.*?<\/p>/)?.[0])
+check('md extra: task list items', /<ul><li>☐ 待办一<\/li><li>☑ 已完成二<\/li><li>普通项<\/li><\/ul>/.test(mdeC), mdeC.match(/<ul>.*?<\/ul>/)?.[0])
+check('md extra: indented code + fenced language', /<pre><code>缩进代码 &lt;tag&gt;<\/code><\/pre>/.test(mdeC) && /<pre><code class="language-python">print\(1 &lt; 2\)<\/code><\/pre>/.test(mdeC), mdeC.match(/<pre>.*?<\/pre>/g))
+check('md extra: table alignment styles', /<th style="text-align:left">左<\/th>/.test(mdeC) && /<th style="text-align:center">中<\/th>/.test(mdeC) && /<th style="text-align:right">右<\/th>/.test(mdeC) && /<td style="text-align:center">b<\/td>/.test(mdeC), mdeC.match(/<table>.*?<\/table>/)?.[0])
+check('md extra: entities decoded then re-escaped', /<p>实体 &amp; &lt;tag&gt; 结束<\/p>/.test(mdeC) && !/&amp;amp;/.test(mdeC), mdeC.slice(-160))
+check('md extra: reference definitions not rendered as text', !/\[ref1\]:/.test(mdeC) && !/\[pic1\]:/.test(mdeC))
+
+const mdExtraExport = await call({ method: 'POST', url: '/doclib/api/export-md', headers: A, body: {
+  title: '新语法导出',
+  content: '<h1>新语法导出</h1><h4>四级</h4><h5>五级</h5><h6>六级</h6><p>H<sub>2</sub>O 与 x<sup>2</sup>，还有 <s>旧</s> 与 <a href="https://example.com/x">链接</a>。</p>' +
+    '<ul><li>☐ 待办</li><li>☑ 完成</li><li>普通</li></ul>' +
+    '<pre><code class="language-js">const a = 1 &lt; 2</code></pre>' +
+    '<table><thead><tr><th style="text-align:left">左</th><th style="text-align:center">中</th><th style="text-align:right">右</th></tr></thead><tbody><tr><td style="text-align:left">a</td><td style="text-align:center">b</td><td style="text-align:right">c</td></tr></tbody></table>',
+} })
+const mdeOut = Buffer.from(JSON.parse(mdExtraExport.text).dataBase64 || '', 'base64').toString('utf8')
+check('md export: h4/h5/h6 headings', /^#### 四级$/m.test(mdeOut) && /^##### 五级$/m.test(mdeOut) && /^###### 六级$/m.test(mdeOut), mdeOut.slice(0, 200))
+check('md export: sub/sup keep syntax', /H~2~O/.test(mdeOut) && /x\^2\^/.test(mdeOut) && /~~旧~~/.test(mdeOut), mdeOut)
+check('md export: task list checkboxes', /^- \[ \] 待办$/m.test(mdeOut) && /^- \[x\] 完成$/m.test(mdeOut) && /^- 普通$/m.test(mdeOut), mdeOut)
+check('md export: fenced code language', /^```js\nconst a = 1 < 2\n```$/m.test(mdeOut), mdeOut)
+check('md export: table alignment markers', /\| :--- \| :---: \| ---: \|/.test(mdeOut), mdeOut.split('\n').filter(l => l.startsWith('|')).join('\n'))
+
 /* ---- 9d. open editor in a new window ---- */
 const owMissing = await call({ method: 'POST', url: '/doclib/api/open-window', headers: A, body: { docId: 'nope' } })
 check('open-window missing doc -> 404', owMissing.status === 404, owMissing.status)
@@ -304,7 +385,7 @@ const owNoTok = await call({ method: 'POST', url: '/doclib/api/open-window', hea
 check('open-window requires token', owNoTok.status === 401, owNoTok.status)
 const owUi = await call({ url: '/doclib/ui?doc=' + encodeURIComponent(doc.id), headers: H })
 check('standalone editor page served with token + standalone hooks', owUi.status === 200 && /<meta name="doclib-token"/.test(owUi.text) && owUi.text.includes('body.standalone') && owUi.text.includes("api('/open-window'"), owUi.status)
-check('standalone page ships an inline favicon for the app window', /<link rel="icon" href="data:image\/svg\+xml,/.test(owUi.text))
+check('standalone page ships an inline favicon for the app window', /<link rel="icon"[^>]*href="data:image\/svg\+xml,/.test(owUi.text))
 const owMod = await import(pathToFileURL(path.join(PLUGIN, 'lib/openwindow.js')).href)
 const appArgs = owMod.appWindowArgs('http://127.0.0.1:1/doclib/ui?doc=x', 'C:/tmp/prof')
 check('app window uses --app= mode + dedicated profile (not a browser tab)', appArgs.includes('--app=http://127.0.0.1:1/doclib/ui?doc=x') && appArgs.includes('--user-data-dir=C:/tmp/prof') && appArgs.includes('--no-first-run') && !appArgs.includes('--new-window'), appArgs)
@@ -325,6 +406,38 @@ const polBadJ = JSON.parse(polBad.text)
 check('ai polish rejects mismatched length', polBadJ.ok === false && /不一致/.test(polBadJ.error), polBadJ)
 const polEmpty = await call({ method: 'POST', url: '/doclib/api/ai/polish', headers: A, body: { blocks: [] } })
 check('ai polish rejects empty input', JSON.parse(polEmpty.text).ok === false)
+
+/* ---- 10b. AI proofread (typo check) ---- */
+const proofBlocks = ['我们今天在坐在这里开会。', '他以经到了。']
+aiQueue.push('```json\n[\n' +
+  '{"block":0,"wrong":"在坐","right":"在座","reason":"同音字误用"},\n' +
+  '{"block":0,"wrong":"不存在的词","right":"x","reason":"瞎编"},\n' +
+  '{"block":9,"wrong":"开会","right":"开会吧","reason":"越界"},\n' +
+  '{"block":1,"wrong":"以经","right":"以经","reason":"没改"},\n' +
+  '{"block":1,"wrong":"以经","right":"已经","reason":"同音字误用"},\n' +
+  '{"block":0,"wrong":"今天","right":"今日","reason":"这是一个超过二十四个字的说明用来测试服务端截断行为是否正确"}\n' +
+  ']\n```')
+const proof1 = await call({ method: 'POST', url: '/doclib/api/ai/proofread', headers: A, body: { blocks: proofBlocks } })
+const proof1J = JSON.parse(proof1.text)
+const pf = proof1J.findings || []
+check('ai proofread returns validated findings', proof1J.ok === true && Array.isArray(pf) && pf.length === 3, proof1.text.slice(0, 300))
+check('ai proofread drops invented / out-of-range / unchanged items', !pf.some(f => f.wrong === '不存在的词' || f.wrong === '越界' || (f.wrong === '以经' && f.right === '以经')), pf)
+check('ai proofread keeps quoted fixes with ids and reasons', pf[0] && pf[0].id === 1 && pf[0].block === 0 && pf[0].wrong === '在坐' && pf[0].right === '在座' && pf[0].reason === '同音字误用' && pf[1] && pf[1].block === 1 && pf[1].wrong === '以经' && pf[1].right === '已经', pf)
+check('ai proofread trims over-long reasons', pf[2] && pf[2].wrong === '今天' && pf[2].right === '今日' && pf[2].reason.length > 0 && pf[2].reason.length <= 24, pf[2])
+aiQueue.push('[]')
+const proofEmpty = await call({ method: 'POST', url: '/doclib/api/ai/proofread', headers: A, body: { blocks: ['没有错字。'] } })
+check('ai proofread accepts empty array result', JSON.parse(proofEmpty.text).ok === true && JSON.parse(proofEmpty.text).findings.length === 0, proofEmpty.text.slice(0, 160))
+aiQueue.push('我觉得这里没有错别字')
+const proofBad = await call({ method: 'POST', url: '/doclib/api/ai/proofread', headers: A, body: { blocks: ['测试。'] } })
+const proofBadJ = JSON.parse(proofBad.text)
+check('ai proofread rejects unparsable reply', proofBadJ.ok === false && /无法解析/.test(proofBadJ.error || ''), proofBadJ)
+const proofNoBlocks = await call({ method: 'POST', url: '/doclib/api/ai/proofread', headers: A, body: { blocks: [] } })
+check('ai proofread rejects empty input', JSON.parse(proofNoBlocks.text).ok === false, proofNoBlocks.text.slice(0, 160))
+const capTokens = Array.from({ length: 70 }, (_, i) => '词' + String.fromCharCode(0x4e00 + i))
+aiQueue.push(JSON.stringify(capTokens.map((w, i) => ({ block: 0, wrong: w, right: '改' + i, reason: '测试' }))))
+const proofCap = await call({ method: 'POST', url: '/doclib/api/ai/proofread', headers: A, body: { blocks: [capTokens.join('，') + '。'] } })
+const capJ = JSON.parse(proofCap.text)
+check('ai proofread caps the number of findings at 60', capJ.ok === true && capJ.findings.length === 60 && capJ.findings[59].wrong === capTokens[59], capJ.findings && capJ.findings.length)
 
 aiQueue.push('雨还在下，檐下的水声一阵紧似一阵。')
 const streamed = await call({ method: 'POST', url: '/doclib/api/ai/stream', headers: A, body: { action: 'continue', prev: '天暗下来了。', text: '我没有开灯。' } })

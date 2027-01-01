@@ -26,7 +26,7 @@ function cut(startMarker, endMarker, newText, includeEnd = false) {
 /* ---------------- 1. layout: drop the fake rail, add close buttons ---------------- */
 cut('  <!-- dark rail -->', '  <div class="stage">', '', true)
 
-cut('          <button class="btn soft" id="simAiBtn"', '          <button class="btn secondary" id="importBtn">', '', true)
+cut('          <button class="btn soft" id="simAiBtn"', '          <button class="btn ghost" id="themeBtn"', '', true)
 // close button in library header (after 新建文档)
 rep(
 `            新建文档
@@ -68,12 +68,13 @@ rep('删除后无法恢复（原型演示）。', '删除后无法恢复。')
     const help = `<h4>使用说明</h4>
   <div class="help-sub">文档库就在 DeepSeek Harness 里，右上角「返回会话」随时收起</div>
   <ol class="help-list">
-    <li><span class="help-num">1</span><div><b>文档库</b>：左侧按<b>分组</b>与<b>标签</b>筛选，也可以直接搜索；右上角「新建文档」写新文章，「导入文档」把本地 <b>.docx / .md</b> 文档收进来；点开文档会在<b>独立窗口</b>（无标签栏、无地址栏）里编辑；卡片右上角「⋯」可以重命名、移动分组、管理标签、导出 Word / Markdown、删除。</div></li>
+    <li><span class="help-num">1</span><div><b>文档库</b>：左侧按<b>分组</b>与<b>标签</b>筛选，也可以直接搜索；右上角「新建文档」写新文章，「导入文档」把本地 <b>.docx / .md</b> 文档收进来；右上角「主题」可在墨黑、靛蓝、松绿、朱砂、梅紫、琥珀六套配色间切换；点开文档会在<b>独立窗口</b>（无标签栏、无地址栏）里编辑；卡片右上角「⋯」可以重命名、移动分组、管理标签、导出 Word / Markdown、删除。</div></li>
     <li><span class="help-num">2</span><div><b>AI 自动归档</b>：在会话里让 AI 写文档并<b>存入文档库</b>，它会直接出现在这里（标「AI 生成」）；AI 在工作区里写出的 Word（.docx）文档也会自动收进来（标「AI 生成 · 自动归档」）。</div></li>
     <li><span class="help-num">3</span><div><b>AI 修改</b>：打开文档，选中文字点<b>右键</b>，菜单最下面是「AI 修改」→ 在弹出的框里写要求（比如「更克制一点」），AI 直接把选中的文字改好；不选文字直接右键，就改光标所在的整段。</div></li>
     <li><span class="help-num">4</span><div><b>空格续写</b>：把光标放到某段末尾（或空行）按<b>空格</b>，会出现灰色的 AI 续写建议；<b>Tab</b> 采纳、<b>Esc</b> 忽略，下方浮条里还能写续写方向，或点「换个说法」重新生成。</div></li>
+    <li><span class="help-num">5</span><div><b>AI 查错别字</b>：打开文档切到<b>审阅</b>页签，点「AI 查错别字」，AI 会逐段找出错别字、漏字多字和明显的标点错误，在正文里用红色波浪线标出来；在弹出的小面板里可以逐条「改正」或「全部改正」，改错了点提示里的「撤销」或按 Ctrl+Z 就能恢复。</div></li>
   </ol>
-  <p class="help-note">文档保存在本机 ~/.dsh/doclib/library.json，编辑后自动保存；AI 修改与续写使用的是你在 Harness 里当前选择的默认模型。</p>
+  <p class="help-note">文档保存在本机 ~/.dsh/doclib/library.json，编辑后自动保存，界面主题也记在这里；AI 修改、续写、润色与查错别字使用的是你在 Harness 里当前选择的默认模型。</p>
 </div>
 
 `
@@ -158,7 +159,7 @@ window.addEventListener('pagehide', () => {
   } catch (e) {}
 });
 /* 白名单清洗：只保留编辑器用到的标签/属性/样式，其余一律去掉（编辑区与导入内容共用） */
-const SANITIZE_TAGS = { H1:1,H2:1,H3:1,H4:1,P:1,DIV:1,SPAN:1,BR:1,HR:1,BLOCKQUOTE:1,UL:1,OL:1,LI:1,B:1,STRONG:1,I:1,EM:1,U:1,S:1,STRIKE:1,DEL:1,INS:1,SUB:1,SUP:1,CODE:1,PRE:1,A:1,IMG:1,TABLE:1,THEAD:1,TBODY:1,TFOOT:1,TR:1,TH:1,TD:1 };
+const SANITIZE_TAGS = { H1:1,H2:1,H3:1,H4:1,H5:1,H6:1,P:1,DIV:1,SPAN:1,BR:1,HR:1,BLOCKQUOTE:1,UL:1,OL:1,LI:1,B:1,STRONG:1,I:1,EM:1,U:1,S:1,STRIKE:1,DEL:1,INS:1,SUB:1,SUP:1,CODE:1,PRE:1,A:1,IMG:1,TABLE:1,THEAD:1,TBODY:1,TFOOT:1,TR:1,TH:1,TD:1 };
 const SANITIZE_DROP = { SCRIPT:1,STYLE:1,IFRAME:1,OBJECT:1,EMBED:1,APPLET:1,SVG:1,MATH:1,TEMPLATE:1,NOSCRIPT:1,LINK:1,META:1,BASE:1,FORM:1,INPUT:1,TEXTAREA:1,SELECT:1,OPTION:1,BUTTON:1,TITLE:1,FRAMESET:1,FRAME:1,AUDIO:1,VIDEO:1,SOURCE:1,CANVAS:1,MAP:1,AREA:1,PICTURE:1 };
 const SANITIZE_STYLE_PROPS = ['font-family','font-size','color','background-color','text-align','text-decoration','text-decoration-line','font-weight','font-style','line-height','text-indent','margin-left','margin-right','letter-spacing','vertical-align','border','border-top','border-right','border-bottom','border-left','border-width','border-style','border-color','border-collapse','border-spacing','padding','padding-top','padding-right','padding-bottom','padding-left','width','height','min-width','max-width','min-height','max-height','table-layout','overflow-wrap','word-break','white-space'];
 const SANITIZE_IMAGE_MAX_CHARS = 3000000;
@@ -205,7 +206,7 @@ function sanitizeDocHtml(html){
       Array.from(n.attributes).forEach(a => {
         const name = a.name.toLowerCase();
         if (name === 'class') {
-          const kept = String(a.value).split(/\\s+/).filter(c => c === 'doc-meta');
+          const kept = String(a.value).split(/\\s+/).filter(c => c === 'doc-meta' || ((tag === 'CODE' || tag === 'PRE') && /^language-[a-z0-9+#._-]{1,24}$/i.test(c)));
           if (kept.length) n.setAttribute('class', kept.join(' ')); else n.removeAttribute('class');
         } else if (name === 'style') {
           const st = sanitizeStyle(a.value);
@@ -836,6 +837,23 @@ document.addEventListener('change', e => {
 
 /* ================= library events ================= */`)
 
+/* ---------------- 9f. theme persistence + AI proofread ---------------- */
+rep(`function saveTheme(id){
+  state.theme = id;
+}`, `function saveTheme(id){
+  state.theme = id;
+  api('/meta', { method: 'POST', body: JSON.stringify({ theme: id }) }).catch(e => toast('保存主题失败：' + e.message, { duration: 3200 }));
+}`)
+rep(`function requestProofread(blocks){
+  return Promise.resolve({ findings: [], model: '' });
+}`, `function requestProofread(blocks){
+  return api('/ai/proofread', { method: 'POST', body: JSON.stringify({ blocks: blocks }) });
+}`)
+rep(`  const sources = targets.map(el => el.textContent.replace(/\\s+/g, ' ').trim());
+  const snapshot = serializePaper();`, `  const sources = targets.map(el => el.textContent.replace(/\\s+/g, ' ').trim());
+  clearTypoReview();
+  const snapshot = serializePaper();`)
+
 /* ---------------- 10. boot ---------------- */
 {
   const a = `/* ================= boot ================= */`
@@ -856,6 +874,7 @@ async function refreshLibraryFromServer(){
     state.groupColors = j.groupColors || {};
     state.tags = j.tags || [];
     state.ai = j.ai || {};
+    if (j.theme) applyTheme(j.theme);
     if (state.view === 'library' && document.visibilityState === 'visible') renderLibrary();
   } catch (err) {}
   finally { libraryRefreshBusy = false; }
@@ -868,6 +887,7 @@ async function bootFromServer(){
     state.groupColors = j.groupColors || {};
     state.tags = j.tags || [];
     state.ai = j.ai || {};
+    if (j.theme) applyTheme(j.theme);
   } catch (err) {
     toast('连接文档库后端失败：' + err.message, { duration: 6000 });
   }
