@@ -87,12 +87,12 @@ rep('  演示指引\n</button>', '  使用说明\n</button>')
   const k = s.indexOf('</style>')
   if (k < 0) misses.push('MISS: </style>')
   else {
-    s = s.slice(0, k) + `.lib-actions .btn.ghost{background:#fff;color:#5B6472;border:1px solid var(--line)}
-.lib-actions .btn.ghost:hover{background:#F6F7FB}
-.save-state.error{color:#D43A3F}
+    s = s.slice(0, k) + `.lib-actions .btn.ghost{background:#fff;color:#444A54;border:1px solid var(--line)}
+.lib-actions .btn.ghost:hover{background:#F6F7F8;color:#17191E;border-color:#C9CCD3}
+.save-state.error{color:#C9363B}
 .paper table{width:100%;border-collapse:collapse;margin:12px 0 14px;font-size:.94em;line-height:1.7;table-layout:auto}
-.paper th,.paper td{border:1px solid #C9CFDA;padding:6px 10px;text-align:left;vertical-align:top;min-width:36px}
-.paper th{background:#F1F4F9;font-weight:600}
+.paper th,.paper td{border:1px solid #DDDEE2;padding:6px 10px;text-align:left;vertical-align:top;min-width:36px}
+.paper th{background:#F6F6F7;font-weight:600}
 .paper td p,.paper th p,.paper td,.paper th{text-indent:0}
 .paper img{max-width:100%;height:auto;display:inline-block;margin:4px 0;border-radius:2px;vertical-align:middle}
 .modal-row{display:flex;align-items:center;gap:10px;margin-top:10px}
