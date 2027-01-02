@@ -1,6 +1,6 @@
 {
   "name": "dsh-doclib-plugin",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Document library + WPS-like editor with AI edit, AI continuation and real .docx export for DeepSeek Harness",
   "license": "SEE LICENSE IN LICENSE",
   "author": "祝梦安",

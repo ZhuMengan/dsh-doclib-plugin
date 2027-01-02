@@ -3032,41 +3032,61 @@ $$('.rail-item').forEach(btn => btn.addEventListener('click', () => {
 
 /* ================= boot ================= */
 let libraryRefreshBusy = false;
+function applyStatePayload(j, single){
+  if (!j) return;
+  state.docs = single ? (j.doc ? [j.doc] : []).slice() : (j.docs || []).slice();
+  state.groups = j.groups || [];
+  state.groupColors = j.groupColors || {};
+  state.tags = j.tags || [];
+  state.ai = j.ai || {};
+  if (j.theme) applyTheme(j.theme);
+}
+function readPrefilledEditor(){
+  const el = document.querySelector('meta[name="doclib-boot"]');
+  if (!el || !el.content) return null;
+  try {
+    const bin = atob(el.content);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const j = JSON.parse(new TextDecoder('utf-8').decode(bytes));
+    return j && j.doc ? j : null;
+  } catch (e) { return null; }
+}
 async function refreshLibraryFromServer(){
   if (libraryRefreshBusy) return;
   if (!$('#popover').classList.contains('hidden') || !$('#modal').classList.contains('hidden')) return;
   libraryRefreshBusy = true;
   try {
     const j = await api('/state');
-    state.docs = (j.docs || []).slice();
-    state.groups = j.groups || [];
-    state.groupColors = j.groupColors || {};
-    state.tags = j.tags || [];
-    state.ai = j.ai || {};
-    if (j.theme) applyTheme(j.theme);
+    applyStatePayload(j, false);
     if (state.view === 'library' && document.visibilityState === 'visible') renderLibrary();
   } catch (err) {}
   finally { libraryRefreshBusy = false; }
 }
 async function bootFromServer(){
-  try {
-    const j = await api('/state');
-    state.docs = (j.docs || []).slice();
-    state.groups = j.groups || [];
-    state.groupColors = j.groupColors || {};
-    state.tags = j.tags || [];
-    state.ai = j.ai || {};
-    if (j.theme) applyTheme(j.theme);
-  } catch (err) {
-    toast('连接文档库后端失败：' + err.message, { duration: 6000 });
-  }
   const params = new URLSearchParams(location.search);
   const docId = params.get('doc');
   if (docId) {
+    // Standalone editor window: the host inlines the document and theme (meta doclib-boot),
+    // so the window can paint the editor on its first frame without fetching /state.
+    let j = readPrefilledEditor();
+    if (!j) {
+      try { j = await api('/doc?id=' + encodeURIComponent(docId)); } catch (err) {
+        if (!/不存在/.test((err && err.message) || '')) toast('连接文档库后端失败：' + err.message, { duration: 6000 });
+        j = null;
+      }
+    }
+    if (j && j.doc) applyStatePayload(j, true);
     document.body.classList.add('standalone');
-    if (getDoc(docId)) { openEditor(docId, { newDoc: params.get('new') === '1' }); return; }
+    if (j && j.doc && getDoc(docId)) { openEditor(docId, { newDoc: params.get('new') === '1' }); return; }
     toast('文档不存在或已被删除', { duration: 5200 });
     return;
+  }
+  try {
+    const j = await api('/state');
+    applyStatePayload(j, false);
+  } catch (err) {
+    toast('连接文档库后端失败：' + err.message, { duration: 6000 });
   }
   renderLibrary();
   setInterval(() => { if (state.view === 'library' && document.visibilityState === 'visible') refreshLibraryFromServer(); }, 4000);
